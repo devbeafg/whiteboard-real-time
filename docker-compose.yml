@@ -16,6 +16,15 @@ services:
       timeout: 5s
       retries: 5
 
+  adminer:
+    image: adminer:latest
+    container_name: wb_adminer
+    restart: always
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+
   redis:
     image: redis:7-alpine
     container_name: wb_redis
