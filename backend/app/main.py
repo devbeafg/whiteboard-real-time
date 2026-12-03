@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import auth, rooms
+from app.api import auth, rooms, ws
 from app.core.config import settings
 from app.core.database import Base, engine, redis_client
-from app.models import tables  # noqa: F401 - garante criação das tabelas
+from app.models import tables  # noqa: F401
 
 
 @asynccontextmanager
@@ -28,6 +28,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(rooms.router)
+app.include_router(ws.router)
 
 
 @app.get("/health")
