@@ -14,7 +14,6 @@ async def whiteboard_ws(
     room_id: str,
     token: str = Query(...),
 ):
-    # 1. Valida o JWT no handshake
     payload = decode_access_token(token)
     if not payload or "sub" not in payload:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
@@ -23,7 +22,6 @@ async def whiteboard_ws(
     user_id: str = payload["sub"]
     username: str = payload.get("username", "Player")
 
-    # 2. Confirma se a sala existe no banco
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(Room).where(Room.id == room_id))
         room = result.scalar_one_or_none()
@@ -31,7 +29,6 @@ async def whiteboard_ws(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
 
-    # 3. Tenta conectar respeitando o limite de 6 jogadores
     connected, reason = await manager.connect(websocket, room_id, user_id, username)
     if not connected:
         await websocket.accept()
@@ -39,13 +36,20 @@ async def whiteboard_ws(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    # 4. Loop de eventos em tempo real
     try:
         while True:
             data = await websocket.receive_json()
             event_type = data.get("type")
+            round_state = await manager.get_round_state(room_id)
+            is_blind_drawing = round_state.get("status") == "drawing"
 
-            if event_type == "draw":
+            if event_type == "start_round":
+                await manager.start_round(room_id)
+
+            elif event_type == "reveal_round":
+                await manager.reveal_round(room_id)
+
+            elif event_type == "draw":
                 stroke_payload = {
                     "type": "draw",
                     "user_id": user_id,
@@ -57,28 +61,36 @@ async def whiteboard_ws(
                     "size": data.get("size", 3),
                 }
                 await manager.save_stroke(room_id, stroke_payload)
-                await manager.broadcast(room_id, stroke_payload, exclude_user_id=user_id)
+
+                # Só transmite em tempo real se NÃO estiver em rodada cega
+                if not is_blind_drawing:
+                    await manager.broadcast(
+                        room_id, stroke_payload, exclude_user_id=user_id
+                    )
 
             elif event_type == "cursor_move":
-                await manager.broadcast(
-                    room_id,
-                    {
-                        "type": "cursor_move",
-                        "user_id": user_id,
-                        "username": username,
-                        "x": data["x"],
-                        "y": data["y"],
-                    },
-                    exclude_user_id=user_id,
-                )
+                # Oculta cursores durante o desenho cego para não entregar a posição
+                if not is_blind_drawing:
+                    await manager.broadcast(
+                        room_id,
+                        {
+                            "type": "cursor_move",
+                            "user_id": user_id,
+                            "username": username,
+                            "x": data["x"],
+                            "y": data["y"],
+                        },
+                        exclude_user_id=user_id,
+                    )
 
             elif event_type == "clear":
-                await manager.clear_board(room_id)
-                await manager.broadcast(
-                    room_id,
-                    {"type": "clear", "by": username},
-                    exclude_user_id=user_id,
-                )
+                if not is_blind_drawing:
+                    await manager.clear_board(room_id)
+                    await manager.broadcast(
+                        room_id,
+                        {"type": "clear", "by": username},
+                        exclude_user_id=user_id,
+                    )
 
     except WebSocketDisconnect:
         await manager.disconnect(room_id, user_id)
